@@ -91,19 +91,36 @@ local function RenderOverride(self)
 	end
 end
 
+local function ExternalRenderOverride(self, Flags)
+	local Pos, Angles = GetPreciseTransform(self)
+
+	if Pos then
+		self:SetRenderOrigin(Pos)
+		self:SetRenderAngles(Angles)
+		self:SetupBones()
+	end
+
+	local Draw = self.RenderOverridePreClipping or self.Draw
+	Draw(self, Flags)
+
+	if Pos then
+		self:SetRenderOrigin()
+		self:SetRenderAngles()
+	end
+end
+
 -- Called by SetClips whenever the entity's clips change in any way. The server starts the
 -- sync by networking the clips; this completes it by installing or removing the render
 -- override. The override reads the live clip list, so changed clips need nothing rebuilt.
 function ImprovedClipping.Sync(Ent)
-	-- External-mesh entities draw their own clipped mesh; no render override
-	if Ent.ImprovedClippingExternalMesh then return end
+	local Override = Ent.ImprovedClippingExternalMesh and ExternalRenderOverride or RenderOverride
 
 	if Ent.ImprovedClipping then
-		if Ent.RenderOverride ~= RenderOverride then
+		if Ent.RenderOverride ~= Override then
 			Ent.RenderOverridePreClipping = Ent.RenderOverride
-			Ent.RenderOverride = RenderOverride
+			Ent.RenderOverride = Override
 		end
-	elseif Ent.RenderOverride == RenderOverride then
+	elseif Ent.RenderOverride == Override then
 		Ent.RenderOverride = Ent.RenderOverridePreClipping
 		Ent.RenderOverridePreClipping = nil
 	end
@@ -178,8 +195,8 @@ net.Receive("improved_clipping", function()
 	for i = 1, Count do
 		Clips[i] = {
 			ID = net.ReadUInt(32),
-			Normal = Vector(net.ReadFloat(), net.ReadFloat(), net.ReadFloat()),
-			Distance = net.ReadFloat(),
+			Normal = ImprovedClipping.ReadVector(),
+			Distance = net.ReadDouble(),
 			Seal = net.ReadBool(),
 			Inside = net.ReadBool(),
 		}
@@ -194,8 +211,8 @@ net.Receive("improved_clipping_transforms", function()
 		local Index = net.ReadUInt(14)
 
 		Precise[Index] = {
-			Pos = Vector(net.ReadFloat(), net.ReadFloat(), net.ReadFloat()),
-			Ang = Angle(net.ReadFloat(), net.ReadFloat(), net.ReadFloat()),
+			Pos = ImprovedClipping.ReadVector(),
+			Ang = ImprovedClipping.ReadAngle(),
 			Parent = net.ReadUInt(14),
 		}
 	end

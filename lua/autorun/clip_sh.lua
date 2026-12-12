@@ -21,6 +21,25 @@ local MaxClipsDeferred = CreateConVar("improved_clipping_max_clips_deferred", "8
 -- (external-mesh) entities like primitives opt in case by case, e.g. a primitive sets this
 -- false while its current shape is multi-convex and can't cap a concave cross-section.
 
+	net.WriteDouble(V.x)
+	net.WriteDouble(V.y)
+	net.WriteDouble(V.z)
+end
+
+function ImprovedClipping.ReadVector()
+	return Vector(net.ReadDouble(), net.ReadDouble(), net.ReadDouble())
+end
+
+function ImprovedClipping.WriteAngle(A)
+	net.WriteDouble(A.p)
+	net.WriteDouble(A.y)
+	net.WriteDouble(A.r)
+end
+
+function ImprovedClipping.ReadAngle()
+	return Angle(net.ReadDouble(), net.ReadDouble(), net.ReadDouble())
+end
+
 ----------------------------------------
 -- Plane clipping math
 

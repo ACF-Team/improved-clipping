@@ -26,24 +26,16 @@ local ConVarDefaults = {
 
 for Name, Default in pairs(ConVarDefaults) do TOOL.ClientConVar[Name] = Default end
 
-local WritePositionScalar = gmx and net.WriteDouble or net.WriteFloat
-
 AddCSLuaFile("modules/visualizations.lua")
 AddCSLuaFile("modules/profiler.lua")
 
 local function WritePlane(Normal, Pos)
-	WritePositionScalar(Normal.x)
-	WritePositionScalar(Normal.y)
-	WritePositionScalar(Normal.z)
-	WritePositionScalar(Pos.x)
-	WritePositionScalar(Pos.y)
-	WritePositionScalar(Pos.z)
+	ImprovedClipping.WriteVector(Normal)
+	ImprovedClipping.WriteVector(Pos)
 end
 
 local function ReadPlane()
-	local Normal = Vector(net.ReadFloat(), net.ReadFloat(), net.ReadFloat())
-	local Pos = Vector(net.ReadFloat(), net.ReadFloat(), net.ReadFloat())
-	return Normal, Pos
+	return ImprovedClipping.ReadVector(), ImprovedClipping.ReadVector()
 end
 
 -- Returns the entity hit by Trace if Player has the improved clipping tool equipped and active.
@@ -254,15 +246,37 @@ if CLIENT then
 	end)
 end
 
-if SERVER then util.AddNetworkString("improved_clipping_plane_sp") end
+if SERVER then
+	util.AddNetworkString("improved_clipping_plane_sp")
+	util.AddNetworkString("improved_clipping_hit")
+end
 
--- SV -> CL on single player and CL -> SV on multiplayer
-net.Receive("improved_clipping_plane_sp", function(_, Ply)
-	local Player = CLIENT and LocalPlayer() or Ply
-	local Tool = Player:GetTool("improved_clipping")
+-- SV -> CL on single player, for the preview
+net.Receive("improved_clipping_plane_sp", function()
+	local Tool = LocalPlayer():GetTool("improved_clipping")
 	if not Tool then return end
 
 	Tool.Normal, Tool.Pos = ReadPlane()
+end)
+
+-- CL -> SV on multiplayer. The client only sees entities to 1/32 of a unit, so hits come in
+-- entity-local and the server rebuilds the plane from its own exact transforms.
+net.Receive("improved_clipping_hit", function(_, Player)
+	local Entity = net.ReadEntity()
+	local LocalPos = ImprovedClipping.ReadVector()
+	local LocalNormal = ImprovedClipping.ReadVector()
+
+	local Tool = Player:GetTool("improved_clipping")
+	if not Tool or not IsValid(Entity) or Entity:IsWorld() then return end
+	if LocalNormal:LengthSqr() < 0.25 then return end
+
+	local HitNormal = LocalNormal:GetNormalized()
+	HitNormal:Rotate(Entity:GetAngles())
+
+	local Normal, Pos = ComputeClipPlane(Tool, { HitPos = Entity:LocalToWorld(LocalPos), HitNormal = HitNormal })
+	if not Normal or not Pos then return end
+
+	Tool.Normal, Tool.Pos = Normal, Pos
 end)
 
 function TOOL:LeftClick(Trace)
@@ -275,20 +289,25 @@ function TOOL:LeftClick(Trace)
 	-- Server has nothing to compute here in multiplayer; it waits for the client's net message instead.
 	if SERVER and not game.SinglePlayer() then return true end
 
+	if CLIENT then
+		net.Start("improved_clipping_hit")
+		net.WriteEntity(Entity)
+		ImprovedClipping.WriteVector(Entity:WorldToLocal(Trace.HitPos))
+		ImprovedClipping.WriteVector(WorldToLocal(Trace.HitNormal, angle_zero, vector_origin, Entity:GetAngles()))
+		net.SendToServer()
+	end
+
+	-- Clientside this is only the preview
 	local Normal, Pos = ComputeClipPlane(self, Trace)
 	if not Normal or not Pos then return true end
 
 	self.Normal = Normal
 	self.Pos = Pos
 
-	if SERVER and game.SinglePlayer() then
+	if SERVER then
 		net.Start("improved_clipping_plane_sp")
 		WritePlane(Normal, Pos)
 		net.Send(self:GetOwner())
-	elseif CLIENT then
-		net.Start("improved_clipping_plane_sp")
-		WritePlane(Normal, Pos)
-		net.SendToServer()
 	end
 
 	return true
