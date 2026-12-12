@@ -253,7 +253,9 @@ ImprovedClipping.RebuildPhysics = RebuildPhysics
 -- Converts a world-space plane (a direction and a point on the plane) into the
 -- entity-local Normal/Distance pair Clips are stored as
 function ImprovedClipping.WorldToLocalPlane(Ent, WorldNormal, WorldPoint)
-	local Normal = Ent:WorldToLocal(Ent:GetPos() + WorldNormal)
+	local Normal = WorldToLocal(WorldNormal, angle_zero, vector_origin, Ent:GetAngles())
+	Normal:Normalize()
+
 	local Distance = Normal:Dot(Ent:WorldToLocal(WorldPoint))
 
 	return Normal, Distance

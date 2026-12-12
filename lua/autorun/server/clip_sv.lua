@@ -2,6 +2,9 @@ ImprovedClipping = ImprovedClipping or {}
 
 util.AddNetworkString("improved_clipping")
 util.AddNetworkString("improved_clipping_notify")
+util.AddNetworkString("improved_clipping_transforms")
+
+local WritePositionScalar = gmx and net.WriteDouble or net.WriteFloat
 
 -- Shows a notification.AddLegacy popup on the given player's client
 local function SendNotify(Player, Text, NotifyType)
@@ -22,22 +25,75 @@ local function SendClips(Ent, Target)
 	local State = Ent.ImprovedClipping
 	local Clips = State and State.Clips or {}
 
+	if not Clips[1] then Ent.ImprovedClippingRest = nil end
+
 	net.Start("improved_clipping")
 	net.WriteUInt(Ent:EntIndex(), 14)
 	net.WriteUInt(#Clips, 4)
 
 	for _, Clip in ipairs(Clips) do
 		net.WriteUInt(Clip.ID, 32)
-		net.WriteFloat(Clip.Normal.x)
-		net.WriteFloat(Clip.Normal.y)
-		net.WriteFloat(Clip.Normal.z)
-		net.WriteFloat(Clip.Distance)
+		WritePositionScalar(Clip.Normal.x)
+		WritePositionScalar(Clip.Normal.y)
+		WritePositionScalar(Clip.Normal.z)
+		WritePositionScalar(Clip.Distance)
 		net.WriteBool(Clip.Seal)
 		net.WriteBool(Clip.Inside)
 	end
 
 	net.Send(Target or player.GetHumans())
 end
+
+
+local function SendTransforms(List, Target)
+	for First = 1, #List, 1000 do
+		local Last = math.min(First + 999, #List)
+
+		net.Start("improved_clipping_transforms")
+		net.WriteUInt(Last - First + 1, 12)
+
+		for i = First, Last do
+			local Ent = List[i]
+			local Rest = Ent.ImprovedClippingRest
+
+			net.WriteUInt(Ent:EntIndex(), 14)
+			WritePositionScalar(Rest.Pos.x)
+			WritePositionScalar(Rest.Pos.y)
+			WritePositionScalar(Rest.Pos.z)
+			WritePositionScalar(Rest.Ang.p)
+			WritePositionScalar(Rest.Ang.y)
+			WritePositionScalar(Rest.Ang.r)
+			net.WriteUInt(Rest.Parent, 14)
+		end
+
+		net.Send(Target or player.GetHumans())
+	end
+end
+
+timer.Create("improved_clipping_transforms", 0.25, 0, function()
+	local Changed = {}
+
+	for Ent in pairs(ImprovedClipping.ClippedEntities) do
+		if IsValid(Ent) and not Ent.ImprovedClippingExternalMesh then
+			local Pos, Ang = Ent:GetLocalPos(), Ent:GetLocalAngles()
+			local Parent = Ent:GetParent()
+			Parent = IsValid(Parent) and Parent:EntIndex() or 0
+
+			local Rest = Ent.ImprovedClippingRest
+
+			if Rest and Rest.Pos == Pos and Rest.Ang == Ang and Rest.Parent == Parent then
+				if not Rest.Sent then
+					Rest.Sent = true
+					Changed[#Changed + 1] = Ent
+				end
+			else
+				Ent.ImprovedClippingRest = { Pos = Pos, Ang = Ang, Parent = Parent }
+			end
+		end
+	end
+
+	if Changed[1] then SendTransforms(Changed) end
+end)
 
 -- Tells clients to drop cached clips for a removed entity's index
 function ImprovedClipping.SyncRemoval(Index)
@@ -170,10 +226,17 @@ hook.Add("PlayerInitialSpawn", "improved_clipping", function(Player)
 
 		hook.Remove("SetupMove", Hook)
 
+		local Resting = {}
+
 		for Ent in pairs(ImprovedClipping.ClippedEntities) do
 			if IsValid(Ent) then
 				SendClips(Ent, Player)
+
+				local Rest = Ent.ImprovedClippingRest
+				if Rest and Rest.Sent then Resting[#Resting + 1] = Ent end
 			end
 		end
+
+		SendTransforms(Resting, Player)
 	end)
 end)

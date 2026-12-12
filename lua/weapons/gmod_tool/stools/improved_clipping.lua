@@ -26,16 +26,18 @@ local ConVarDefaults = {
 
 for Name, Default in pairs(ConVarDefaults) do TOOL.ClientConVar[Name] = Default end
 
+local WritePositionScalar = gmx and net.WriteDouble or net.WriteFloat
+
 AddCSLuaFile("modules/visualizations.lua")
 AddCSLuaFile("modules/profiler.lua")
 
 local function WritePlane(Normal, Pos)
-	net.WriteFloat(Normal.x)
-	net.WriteFloat(Normal.y)
-	net.WriteFloat(Normal.z)
-	net.WriteFloat(Pos.x)
-	net.WriteFloat(Pos.y)
-	net.WriteFloat(Pos.z)
+	WritePositionScalar(Normal.x)
+	WritePositionScalar(Normal.y)
+	WritePositionScalar(Normal.z)
+	WritePositionScalar(Pos.x)
+	WritePositionScalar(Pos.y)
+	WritePositionScalar(Pos.z)
 end
 
 local function ReadPlane()

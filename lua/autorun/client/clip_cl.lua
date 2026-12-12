@@ -11,12 +11,52 @@ ImprovedClipping = ImprovedClipping or {}
 --
 -- If any clip has Inside = true, the model is drawn a second time with backface culling reversed,
 -- so the interior of the cut is drawn into the hole. This is purely visual and doesn't affect physics.
+
+local Precise = {}
+
+local POS_TOLERANCE = 1 / 32 + 0.001
+local ANG_TOLERANCE = 0.01
+
+local function GetPreciseTransform(Ent)
+	local Rest = Precise[Ent:EntIndex()]
+	if not Rest then return end
+
+	local Parent = Ent:GetParent()
+	local ParentIndex = IsValid(Parent) and Parent:EntIndex() or 0
+	if ParentIndex ~= Rest.Parent then return end
+	if ParentIndex ~= 0 and Ent:GetParentAttachment() ~= 0 then return end
+
+	local Pos, Ang = Ent:GetLocalPos(), Ent:GetLocalAngles()
+
+	if math.abs(Pos.x - Rest.Pos.x) > POS_TOLERANCE then return end
+	if math.abs(Pos.y - Rest.Pos.y) > POS_TOLERANCE then return end
+	if math.abs(Pos.z - Rest.Pos.z) > POS_TOLERANCE then return end
+
+	if math.abs(math.AngleDifference(Ang.p, Rest.Ang.p)) > ANG_TOLERANCE then return end
+	if math.abs(math.AngleDifference(Ang.y, Rest.Ang.y)) > ANG_TOLERANCE then return end
+	if math.abs(math.AngleDifference(Ang.r, Rest.Ang.r)) > ANG_TOLERANCE then return end
+
+	if ParentIndex == 0 then return Rest.Pos, Rest.Ang end
+
+	return LocalToWorld(Rest.Pos, Rest.Ang, Parent:GetPos(), Parent:GetAngles())
+end
+
 local function RenderOverride(self)
 	local State = self.ImprovedClipping
 	if not State then return end
 
+	local Pos, Angles = GetPreciseTransform(self)
+	local HasPrecise = Pos ~= nil
+
+	if HasPrecise then
+		self:SetRenderOrigin(Pos)
+		self:SetRenderAngles(Angles)
+		self:SetupBones()
+	else
+		Pos, Angles = self:GetPos(), self:GetAngles()
+	end
+
 	local Was = render.EnableClipping(true)
-	local Angles = self:GetAngles()
 	local Planes = 0
 	local Inside = false
 
@@ -24,7 +64,7 @@ local function RenderOverride(self)
 		local Normal = Vector(Clip.Normal)
 		Normal:Rotate(Angles)
 
-		local Point = self:LocalToWorld(Clip.Normal * Clip.Distance)
+		local Point = LocalToWorld(Clip.Normal * Clip.Distance, angle_zero, Pos, Angles)
 		render.PushCustomClipPlane(Normal, Normal:Dot(Point))
 
 		Planes = i
@@ -44,6 +84,11 @@ local function RenderOverride(self)
 	end
 
 	render.EnableClipping(Was)
+
+	if HasPrecise then
+		self:SetRenderOrigin()
+		self:SetRenderAngles()
+	end
 end
 
 -- Called by SetClips whenever the entity's clips change in any way. The server starts the
@@ -121,6 +166,7 @@ net.Receive("improved_clipping", function()
 	if Count == 0 then
 		Cache[Index] = nil
 		Pending[Index] = nil
+		Precise[Index] = nil
 
 		local Ent = Entity(Index)
 		if IsValid(Ent) then ImprovedClipping.Reset(Ent) end
@@ -141,6 +187,18 @@ net.Receive("improved_clipping", function()
 
 	Cache[Index] = Clips
 	Pending[Index] = 1
+end)
+
+net.Receive("improved_clipping_transforms", function()
+	for _ = 1, net.ReadUInt(12) do
+		local Index = net.ReadUInt(14)
+
+		Precise[Index] = {
+			Pos = Vector(net.ReadFloat(), net.ReadFloat(), net.ReadFloat()),
+			Ang = Angle(net.ReadFloat(), net.ReadFloat(), net.ReadFloat()),
+			Parent = net.ReadUInt(14),
+		}
+	end
 end)
 
 net.Receive("improved_clipping_notify", function()
